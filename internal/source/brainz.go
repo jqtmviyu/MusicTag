@@ -3,7 +3,6 @@ package source
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,7 +19,7 @@ type BrainzSource struct {
 }
 
 // NewBrainz 建一个 MusicBrainz 源。
-func NewBrainz() *BrainzSource { return &BrainzSource{client: &http.Client{}} }
+func NewBrainz() *BrainzSource { return &BrainzSource{client: sharedClient} }
 
 func (b *BrainzSource) Name() string { return "brainz" }
 
@@ -100,26 +99,19 @@ func (b *BrainzSource) doWithRetry(rawURL string) ([]byte, error) {
 		if attempt > 0 {
 			b.throttle()
 		}
-		req, err := http.NewRequest("GET", rawURL, nil)
+		// MusicBrainz 要求带可识别的 UA，否则限流封禁。
+		req, err := newRequest("GET", rawURL, nil, [2]string{"User-Agent", "Music-Tag/1.0 (https://github.com/)"})
 		if err != nil {
 			return nil, err
 		}
-		// MusicBrainz 要求带可识别的 UA，否则限流封禁。
-		req.Header.Set("User-Agent", "Music-Tag/1.0 (https://github.com/)")
-		resp, err := b.client.Do(req)
+		status, body, err := doRequest(b.client, req)
 		if err != nil {
 			lastErr = fmt.Errorf("MusicBrainz 请求失败: %w", err)
 			continue
 		}
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			lastErr = err
-			continue
-		}
 		// 服务器忙时返回 503，body 里是同样的错误 JSON。
-		if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
-			lastErr = fmt.Errorf("MusicBrainz 繁忙（HTTP %d）", resp.StatusCode)
+		if status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests {
+			lastErr = fmt.Errorf("MusicBrainz 繁忙（HTTP %d）", status)
 			continue
 		}
 		return body, nil

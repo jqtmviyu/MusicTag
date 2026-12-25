@@ -48,6 +48,9 @@ type app struct {
 	colsCacheValid  bool
 	colsLayoutValid bool
 
+	// rowCache 缓存最近可见行的单元格文本，条目版本变化时失效。
+	rowCache rowTextCache
+
 	// coverType 是「添加封面」时写给新图片的类型，对应原版右键里的封面类型勾选。
 	coverType string
 

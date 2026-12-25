@@ -404,29 +404,43 @@ func (a *app) batchSaveLrc() {
 	a.notify(fmt.Sprintf(tr("导出 %d 个 Lrc 文件"), done))
 }
 
-// batchExtractCover 把封面导出成图片文件，和音频同目录同名。
+// batchExtractCover 把封面导出成图片文件，和音频同目录同名；读图与写盘放在后台。
 func (a *app) batchExtractCover() {
 	idxs := a.lib.targets()
 	if len(idxs) == 0 {
 		idxs = allIndexes(a.lib.entries)
 	}
-	var done int
+	type coverJob struct{ path, mime string }
+	var jobs []coverJob
 	for _, i := range idxs {
 		e := a.lib.entry(i)
-		if e == nil || e.Cover == nil || (!e.Cover.HasCover && len(e.Cover.Data) == 0) {
+		if !hasCover(e) {
 			continue
 		}
-		data, err := tag.ReadCoverData(e.Path)
-		if err != nil || len(data) == 0 {
-			continue
-		}
-		ext := coverExt(e.Cover.MimeType, data)
-		out := strings.TrimSuffix(e.Path, filepath.Ext(e.Path)) + ext
-		if os.WriteFile(out, data, 0o644) == nil {
-			done++
-		}
+		jobs = append(jobs, coverJob{path: e.Path, mime: e.Cover.MimeType})
 	}
-	a.notify(fmt.Sprintf(tr("提取 %d 张封面"), done))
+	if len(jobs) == 0 {
+		a.notify(fmt.Sprintf(tr("提取 %d 张封面"), 0))
+		return
+	}
+	go func() {
+		var done int
+		for _, j := range jobs {
+			data, err := tag.ReadCoverData(j.path)
+			if err != nil || len(data) == 0 {
+				continue
+			}
+			ext := coverExt(j.mime, data)
+			out := strings.TrimSuffix(j.path, filepath.Ext(j.path)) + ext
+			if os.WriteFile(out, data, 0o644) == nil {
+				done++
+			}
+		}
+		a.update(func() {
+			a.notify(fmt.Sprintf(tr("提取 %d 张封面"), done))
+			a.redraw()
+		})
+	}()
 }
 
 // allIndexes 返回 0..n-1。

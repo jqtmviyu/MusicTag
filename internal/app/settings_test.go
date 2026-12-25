@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"music-tag/internal/tag"
 )
 
@@ -61,5 +63,48 @@ func TestLyricOutPathAndEncoding(t *testing.T) {
 	b, err = s.encodeLyric("晴天")
 	if err != nil || len(b) != 4 || string(b) == "晴天" {
 		t.Fatalf("gbk encode = %v %v", b, err)
+	}
+}
+
+// 选项表负责取值与标签互查，标签按当前语言翻译。
+func TestChoiceOptions(t *testing.T) {
+	if got := choiceIndex(appearanceChoices, "dark"); got != 2 {
+		t.Fatalf("dark index = %d", got)
+	}
+	if got := choiceIndex(appearanceChoices, "unknown"); got != 0 {
+		t.Fatalf("unknown index = %d, want 0", got)
+	}
+	if !hasChoice(lyricFormatChoices, "Artist_Title") || hasChoice(lyricFormatChoices, "") {
+		t.Fatal("lyric format validation wrong")
+	}
+	old := curLang
+	defer func() { curLang = old }()
+	curLang = langEn
+	labels := choiceLabels(appearanceChoices)
+	if labels[0] != "System" || labels[1] != "Light" || labels[2] != "Dark" {
+		t.Fatalf("translated labels = %q", labels)
+	}
+}
+
+// ID3v2 版本分段选择回写设置，默认 3 显示在左项，点右项切到 4。
+func TestID3VersionSegmentedBinding(t *testing.T) {
+	a := newApp()
+	a.settingsOpen = true
+	a.settingsPage = "tag"
+	tt := ui.NewTester(a.settingsDialog, 900, 700)
+	tt.Frame()
+	if err := tt.Click("ID3v2.4"); err != nil {
+		t.Fatalf("click ID3v2.4: %v", err)
+	}
+	tt.Frame()
+	if a.set.ID3v2Version != 4 {
+		t.Fatalf("ID3v2Version = %d, want 4", a.set.ID3v2Version)
+	}
+	if err := tt.Click("ID3v2.3"); err != nil {
+		t.Fatalf("click ID3v2.3: %v", err)
+	}
+	tt.Frame()
+	if a.set.ID3v2Version != 3 {
+		t.Fatalf("ID3v2Version = %d, want 3", a.set.ID3v2Version)
 	}
 }

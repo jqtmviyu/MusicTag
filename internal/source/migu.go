@@ -3,12 +3,10 @@ package source
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // MiguSource 是咪咕音乐适配器。搜索和歌词都走网页/移动端的公开接口，
@@ -20,7 +18,7 @@ type MiguSource struct {
 
 func NewMigu() *MiguSource {
 	return &MiguSource{
-		client:  &http.Client{Timeout: 12 * time.Second},
+		client:  sharedClient,
 		baseURL: "https://pd.musicapp.migu.cn",
 	}
 }
@@ -28,21 +26,18 @@ func NewMigu() *MiguSource {
 func (m *MiguSource) Name() string { return "migu" }
 
 func (m *MiguSource) get(rawURL string) ([]byte, error) {
-	req, err := http.NewRequest("GET", rawURL, nil)
+	req, err := newRequest("GET", rawURL, nil, [2]string{"Referer", "https://music.migu.cn/"})
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-	req.Header.Set("Referer", "https://music.migu.cn/")
-	resp, err := m.client.Do(req)
+	status, body, err := doRequest(m.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("咪咕音乐请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("咪咕音乐返回 HTTP %d", resp.StatusCode)
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("咪咕音乐返回 HTTP %d", status)
 	}
-	return io.ReadAll(resp.Body)
+	return body, nil
 }
 
 // miguImageURL 选最大尺寸的封面并把 .webp 改成 .jpg：同一个资源路径下

@@ -44,6 +44,17 @@ func (a *app) markDirty() {
 	}
 }
 
+// replaceEntry 用重读后的条目替换列表里的同路径旧条目，并清掉派生缓存；只在主线程调用。
+func (a *app) replaceEntry(path string, updated *tag.FileEntry) {
+	if updated == nil {
+		return
+	}
+	if cur := a.lib.byPath(path); cur != nil {
+		*cur = *updated
+	}
+	a.lib.invalidateEntries()
+}
+
 // pickFolder 用系统对话框选目录，然后在后台扫描。
 func (a *app) pickFolder() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -175,7 +186,7 @@ func (a *app) saveEntry(i int) {
 			modTime = fi.ModTime()
 		}
 	}
-	go func() {
+	a.writeFile(path, func() error {
 		var err error
 		if len(edited) > 0 {
 			err = tag.WriteEdited(path, &snapshot, edited)
@@ -188,21 +199,8 @@ func (a *app) saveEntry(i int) {
 		if err == nil && lrc && snapshot.Lyrics != "" {
 			_ = a.writeLrcAt(path, &snapshot, snapshot.Lyrics)
 		}
-		updated, rerr := readEntry(path)
-		a.update(func() {
-			if err != nil {
-				a.notify(tr("保存失败: ") + err.Error())
-				return
-			}
-			if rerr == nil {
-				if cur := a.lib.byPath(path); cur != nil {
-					*cur = *updated
-				}
-				a.lib.invalidateEntries()
-			}
-			a.notify(fmt.Sprintf(tr("已保存 %s"), filepath.Base(path)))
-		})
-	}()
+		return err
+	}, tr("保存失败: "), fmt.Sprintf(tr("已保存 %s"), filepath.Base(path)), nil)
 }
 
 // saveAll 批量保存所有改过的文件。
@@ -482,6 +480,7 @@ func (a *app) applyMatch() {
 		return
 	}
 	path := e.Path
+	kind := coverTypeLabel(e)
 	coverURL := src.GetCoverURL(r)
 	wantLyric := policy("lyrics")
 	wantCover := policy("cover")
@@ -499,8 +498,12 @@ func (a *app) applyMatch() {
 			lyrics, _, lerr = src.GetLyrics(r)
 		}
 		var cover []byte
+		coverWritten := false
 		if wantCover && coverURL != "" {
-			cover, _ = fetch(coverURL)
+			cover, _ = source.Fetch(coverURL)
+			if len(cover) > 0 {
+				coverWritten = tag.WriteCoverTyped(path, cover, 0, kind) == nil
+			}
 		}
 		a.update(func() {
 			// 回到主线程后按路径重新定位，避免列表已重新扫描、指针失效。
@@ -512,14 +515,11 @@ func (a *app) applyMatch() {
 				cur.Tags.Lyrics = lyrics
 				cur.MarkEdited(taglib.Lyrics)
 				cur.Dirty = true
-				a.lib.invalidate()
+				a.lib.touch("lyrics")
 			}
-			if wantCover && len(cover) > 0 {
-				kind := coverTypeLabel(cur)
-				if err := tag.WriteCoverTyped(path, cover, 0, kind); err == nil {
-					cur.Cover = &tag.CoverArt{Data: cover, HasCover: true, MimeType: http.DetectContentType(cover), Type: kind, Count: 1}
-					a.lib.invalidateEntries()
-				}
+			if coverWritten {
+				cur.Cover = &tag.CoverArt{HasCover: true, MimeType: http.DetectContentType(cover), Type: kind, Count: 1}
+				a.lib.invalidateEntries()
 			}
 			a.notify(fmt.Sprintf(tr("已匹配 %s · %s"), r.Title, r.Artist))
 			a.redraw()
@@ -605,7 +605,7 @@ func (a *app) downloadCoverCurrent() {
 		a.notify(tr("这个文件没有可搜索的信息"))
 		return
 	}
-	if e.Cover != nil && e.Cover.HasCover && !a.set.OverwritePicture {
+	if hasCover(e) && !a.set.OverwritePicture {
 		a.notify(tr("已有封面且未开启覆盖"))
 		return
 	}
@@ -615,6 +615,10 @@ func (a *app) downloadCoverCurrent() {
 		return
 	}
 	path := e.Path
+	kind := "Front Cover"
+	if hasCover(e) {
+		kind = coverTypeLabel(e)
+	}
 	sizeKB := a.set.PictureSizeLimitsKB
 	formatLim := strings.ToUpper(a.set.PictureFormatLimits)
 	a.notify(tr("正在下载封面…"))
@@ -628,7 +632,7 @@ func (a *app) downloadCoverCurrent() {
 			if url == "" {
 				continue
 			}
-			data, err := fetch(url)
+			data, err := source.Fetch(url)
 			if err != nil || len(data) == 0 {
 				continue
 			}
@@ -639,16 +643,12 @@ func (a *app) downloadCoverCurrent() {
 			if formatLim != "" && formatLim != "AUTO" && formatLim != formatFromMime(mime) {
 				continue
 			}
-			kind := "Front Cover"
-			if e != nil && e.Cover != nil && e.Cover.HasCover {
-				kind = coverTypeLabel(e)
-			}
 			if err := tag.WriteCoverTyped(path, data, 0, kind); err != nil {
 				continue
 			}
 			a.update(func() {
 				if cur := a.lib.byPath(path); cur != nil {
-					cur.Cover = &tag.CoverArt{Data: data, HasCover: true, MimeType: mime, Type: kind, Count: 1}
+					cur.Cover = &tag.CoverArt{HasCover: true, MimeType: mime, Type: kind, Count: 1}
 				}
 				a.lib.invalidateEntries()
 				a.notify(tr("封面已更新"))
@@ -705,7 +705,7 @@ func (a *app) pickCover() {
 	if e == nil {
 		return
 	}
-	data, err := readFile(paths[0])
+	data, err := os.ReadFile(paths[0])
 	if err != nil {
 		a.notify(tr("读取图片失败: ") + err.Error())
 		return
@@ -717,29 +717,15 @@ func (a *app) pickCover() {
 	kind := a.coverType
 	// 有封面且开了「覆盖」就替换第一张；否则追加为新的一张，原封面保留。
 	index := 0
-	if e.Cover != nil && (e.Cover.HasCover || len(e.Cover.Data) > 0) && !a.set.OverwritePicture {
+	if hasCover(e) && !a.set.OverwritePicture {
 		index = e.Cover.Count
 		if index < 1 {
 			index = 1
 		}
 	}
-	go func() {
-		err := tag.WriteCoverTyped(path, data, index, kind)
-		updated, rerr := readEntry(path)
-		a.update(func() {
-			if err != nil {
-				a.notify(tr("写入封面失败: ") + err.Error())
-				return
-			}
-			if rerr == nil {
-				if cur := a.lib.byPath(path); cur != nil {
-					*cur = *updated
-				}
-				a.lib.invalidateEntries()
-			}
-			a.notify(fmt.Sprintf(tr("封面已写入（%s）"), kind))
-		})
-	}()
+	a.writeFile(path, func() error {
+		return tag.WriteCoverTyped(path, data, index, kind)
+	}, tr("写入封面失败: "), fmt.Sprintf(tr("封面已写入（%s）"), kind), nil)
 }
 
 // coverAllowed 检查封面大小和格式是否符合设置，不合规时提示并返回 false。
@@ -781,18 +767,31 @@ func (a *app) openCover() {
 		return
 	}
 	e := a.lib.entry(i)
-	data, err := a.coverData(e)
-	if err != nil || len(data) == 0 {
+	if !hasCover(e) {
 		a.notify(tr("没有封面"))
 		return
 	}
-	ext := coverExt(e.Cover.MimeType, data)
-	out := filepath.Join(os.TempDir(), "musictag-cover"+ext)
-	if err := os.WriteFile(out, data, 0o644); err != nil {
-		a.notify(tr("导出封面失败: ") + err.Error())
-		return
-	}
-	_ = mygo.Shell.OpenPath(out)
+	path, mime := e.Path, e.Cover.MimeType
+	go func() {
+		data, err := tag.ReadCoverData(path)
+		if err != nil || len(data) == 0 {
+			a.update(func() {
+				a.notify(tr("没有封面"))
+				a.redraw()
+			})
+			return
+		}
+		ext := coverExt(mime, data)
+		out := filepath.Join(os.TempDir(), "musictag-cover"+ext)
+		if err := os.WriteFile(out, data, 0o644); err != nil {
+			a.update(func() {
+				a.notify(tr("导出封面失败: ") + err.Error())
+				a.redraw()
+			})
+			return
+		}
+		a.update(func() { _ = mygo.Shell.OpenPath(out) })
+	}()
 }
 
 // extractCoverCurrent 把当前文件的封面导出成图片文件。
@@ -802,18 +801,34 @@ func (a *app) extractCoverCurrent() {
 		return
 	}
 	e := a.lib.entry(i)
-	data, err := a.coverData(e)
-	if err != nil || len(data) == 0 {
+	if !hasCover(e) {
 		a.notify(tr("没有封面"))
 		return
 	}
-	ext := coverExt(e.Cover.MimeType, data)
-	out := strings.TrimSuffix(e.Path, filepath.Ext(e.Path)) + ext
-	if err := os.WriteFile(out, data, 0o644); err != nil {
-		a.notify(tr("提取封面失败: ") + err.Error())
-		return
-	}
-	a.notify(fmt.Sprintf(tr("封面已提取到 %s"), filepath.Base(out)))
+	path, mime := e.Path, e.Cover.MimeType
+	go func() {
+		data, err := tag.ReadCoverData(path)
+		if err != nil || len(data) == 0 {
+			a.update(func() {
+				a.notify(tr("没有封面"))
+				a.redraw()
+			})
+			return
+		}
+		ext := coverExt(mime, data)
+		out := strings.TrimSuffix(path, filepath.Ext(path)) + ext
+		if err := os.WriteFile(out, data, 0o644); err != nil {
+			a.update(func() {
+				a.notify(tr("提取封面失败: ") + err.Error())
+				a.redraw()
+			})
+			return
+		}
+		a.update(func() {
+			a.notify(fmt.Sprintf(tr("封面已提取到 %s"), filepath.Base(out)))
+			a.redraw()
+		})
+	}()
 }
 
 // removeCover 删掉当前文件的封面。
@@ -828,21 +843,9 @@ func (a *app) removeCover() {
 		return
 	}
 	path := e.Path
-	go func() {
-		err := tag.WriteCover(path, nil)
-		a.update(func() {
-			if err != nil {
-				a.notify(tr("删除封面失败: ") + err.Error())
-				return
-			}
-			if cur := a.lib.byPath(path); cur != nil {
-				cur.Cover = &tag.CoverArt{}
-			}
-			a.lib.invalidateEntries()
-			a.notify(tr("封面已删除"))
-			a.redraw()
-		})
-	}()
+	a.writeFile(path, func() error {
+		return tag.WriteCover(path, nil)
+	}, tr("删除封面失败: "), tr("封面已删除"), nil)
 }
 
 // clearTags 清空当前文件的所有标签。
@@ -856,23 +859,9 @@ func (a *app) clearTags() {
 		return
 	}
 	path := e.Path
-	go func() {
-		err := tag.ClearTags(path)
-		updated, rerr := readEntry(path)
-		a.update(func() {
-			if err != nil {
-				a.notify(tr("清空失败: ") + err.Error())
-				return
-			}
-			if rerr == nil {
-				if cur := a.lib.byPath(path); cur != nil {
-					*cur = *updated
-				}
-				a.lib.invalidateEntries()
-			}
-			a.notify(tr("标签已清空"))
-		})
-	}()
+	a.writeFile(path, func() error {
+		return tag.ClearTags(path)
+	}, tr("清空失败: "), tr("标签已清空"), nil)
 }
 
 // clearTagsAll 清空所有勾选文件的标签。
@@ -893,19 +882,17 @@ func (a *app) clearTagsAll() {
 			if p == "" {
 				continue
 			}
-			if err := tag.ClearTags(p); err == nil {
-				if updated, err := readEntry(p); err == nil {
-					a.update(func() {
-						if cur := a.lib.byPath(p); cur != nil {
-							*cur = *updated
-						}
-						a.lib.invalidateEntries()
-					})
-					done++
-				}
+			updated, err := writeFileSync(p, func() error { return tag.ClearTags(p) })
+			if err != nil || updated == nil {
+				continue
 			}
+			done++
+			a.update(func() { a.finishFileWrite(p, updated, nil) })
 		}
-		a.update(func() { a.notify(fmt.Sprintf(tr("已清空 %d 个文件的标签"), done)) })
+		a.update(func() {
+			a.notify(fmt.Sprintf(tr("已清空 %d 个文件的标签"), done))
+			a.redraw()
+		})
 	}()
 }
 

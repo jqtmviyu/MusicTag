@@ -29,10 +29,3 @@ type MusicSource interface {
 	GetLyrics(result *SearchResult) (string, string, error) // 返回 (lyrics, translate, error)
 	GetCoverURL(result *SearchResult) string
 }
-
-// CommonHeaders 是所有源共享的请求头。
-func commonHeaders() map[string]string {
-	return map[string]string{
-		"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-	}
-}

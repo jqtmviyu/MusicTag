@@ -3,7 +3,6 @@ package source
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,7 +19,7 @@ type KugouSource struct {
 }
 
 func NewKugou() *KugouSource {
-	return &KugouSource{client: &http.Client{}}
+	return &KugouSource{client: sharedClient}
 }
 
 func (k *KugouSource) Name() string { return "kugou" }
@@ -30,35 +29,27 @@ func (k *KugouSource) Search(query string, limit int) ([]SearchResult, error) {
 		limit = 30
 	}
 	params := url.Values{
-		"keyword":        {query},
-		"page":           {"1"},
-		"pagesize":       {strconv.Itoa(limit)},
-		"platform":       {"WebFilter"},
-		"userid":         {"0"},
-		"clientver":      {"2000"},
-		"iscorrection":   {"1"},
+		"keyword":          {query},
+		"page":             {"1"},
+		"pagesize":         {strconv.Itoa(limit)},
+		"platform":         {"WebFilter"},
+		"userid":           {"0"},
+		"clientver":        {"2000"},
+		"iscorrection":     {"1"},
 		"privilege_filter": {"0"},
-		"filter":         {"10"},
-		"appid":          {"1014"},
+		"filter":           {"10"},
+		"appid":            {"1014"},
 	}
-	req, err := http.NewRequest("GET",
-		"https://songsearch.kugou.com/song_search_v2?"+params.Encode(), nil)
+	req, err := newRequest("GET", "https://songsearch.kugou.com/song_search_v2?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-
-	resp, err := k.client.Do(req)
+	status, body, err := doRequest(k.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("酷狗搜索请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("酷狗搜索 HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("酷狗搜索 HTTP %d", status)
 	}
 
 	var data struct {
@@ -141,17 +132,18 @@ func (k *KugouSource) GetLyrics(result *SearchResult) (string, string, error) {
 
 // get 发一个 GET 并返回响应体。
 func (k *KugouSource) get(rawURL string) ([]byte, error) {
-	req, err := http.NewRequest("GET", rawURL, nil)
+	req, err := newRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-	resp, err := k.client.Do(req)
+	status, body, err := doRequest(k.client, req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("酷狗请求 HTTP %d", status)
+	}
+	return body, nil
 }
 
 func (k *KugouSource) GetCoverURL(result *SearchResult) string {

@@ -234,12 +234,6 @@ func defaultSettings() settings {
 	}
 }
 
-// lyricEncodingNames 是 Lrc 文件编码下拉框的选项，与 x/text 的编码名对应。
-var lyricEncodingNames = []string{"UTF-8", "UTF-16", "GBK", "GB18030", "GB2312", "BIG5"}
-
-// lyricFilenameFormats 是 Lrc 文件名格式下拉框的选项，取值与原版一致。
-var lyricFilenameFormats = []string{"SameAsSongFileName", "Artist_Title", "Title_Artist"}
-
 // lyricSaveDir 返回当前设置的 Lrc 保存目录；空表示和歌曲同目录。
 func (s settings) lyricSaveDir() string {
 	return strings.TrimSpace(s.Lyric.SaveDir)
@@ -374,23 +368,23 @@ func loadSettings() settings {
 	if strings.TrimSpace(s.Lyric.SaveEncoding) == "" {
 		s.Lyric.SaveEncoding = "UTF-8"
 	}
-	validFormat := false
-	for _, f := range lyricFilenameFormats {
-		if s.Lyric.SaveNameFormat == f {
-			validFormat = true
-		}
-	}
-	if !validFormat {
+	if !hasChoice(lyricFormatChoices, s.Lyric.SaveNameFormat) {
 		s.Lyric.SaveNameFormat = "SameAsSongFileName"
+	}
+	if !hasChoice(transFormatChoices, s.Lyric.TransFormat) {
+		s.Lyric.TransFormat = 1
 	}
 	if s.Lyric.Connector == "" {
 		s.Lyric.Connector = "|"
 	}
-	if s.Appearance != "light" && s.Appearance != "dark" {
+	if !hasChoice(appearanceChoices, s.Appearance) {
 		s.Appearance = "system"
 	}
-	if s.Language != "en" {
+	if !hasChoice(languageChoices, s.Language) {
 		s.Language = "zh-CHS"
+	}
+	if !hasChoice(id3VersionChoices, s.ID3v2Version) {
+		s.ID3v2Version = 3
 	}
 	return s
 }

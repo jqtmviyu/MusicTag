@@ -7,6 +7,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// themeCache 记住上次解析出的主题；同一帧内多次调用或重画时直接复用。
+var themeCache struct {
+	valid  bool
+	dark   bool
+	accent ui.Color
+	theme  *ui.Theme
+}
+
 // appTheme 按当前外观设置（跟随系统 / 浅色 / 深色）和系统强调色生成主题：
 // 保留系统的强调色与无障碍偏好，只调整间距、圆角和底色，让层次更清楚。
 // base 是窗口默认主题，它的 Dark 反映系统当前外观。
@@ -17,6 +25,9 @@ func appTheme(base *ui.Theme) *ui.Theme {
 		dark = false
 	case "dark":
 		dark = true
+	}
+	if themeCache.valid && themeCache.dark == dark && themeCache.accent == base.Accent {
+		return themeCache.theme
 	}
 	var th ui.Theme
 	if dark {
@@ -50,6 +61,10 @@ func appTheme(base *ui.Theme) *ui.Theme {
 		th.Text = ui.Hex("#171a21")
 		th.TextMuted = ui.Hex("#6b7280")
 	}
+	themeCache.valid = true
+	themeCache.dark = dark
+	themeCache.accent = base.Accent
+	themeCache.theme = &th
 	return &th
 }
 

@@ -3,7 +3,6 @@ package source
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,7 +24,7 @@ const lrclibUA = "Music-Tag/0.1.0 (https://github.com/nuc/MusicTag)"
 
 func NewLrclib() *LrclibSource {
 	return &LrclibSource{
-		client:  &http.Client{Timeout: 12 * time.Second},
+		client:  sharedClient,
 		baseURL: "https://lrclib.net",
 		minGap:  250 * time.Millisecond,
 	}
@@ -60,29 +59,25 @@ func (l *LrclibSource) wait() {
 
 func (l *LrclibSource) get(rawURL string) ([]byte, error) {
 	l.wait()
-	req, err := http.NewRequest("GET", rawURL, nil)
+	req, err := newRequest("GET", rawURL, nil,
+		[2]string{"User-Agent", lrclibUA},
+		[2]string{"Accept", "application/json"},
+	)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", lrclibUA)
-	req.Header.Set("Accept", "application/json")
-	resp, err := l.client.Do(req)
+	status, body, err := doRequest(l.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("lrclib 请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusNotFound {
+	if status == http.StatusNotFound {
 		return nil, fmt.Errorf("lrclib 没有找到这首歌")
 	}
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if status == http.StatusTooManyRequests {
 		return nil, fmt.Errorf("lrclib 请求过于频繁")
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("lrclib 返回 HTTP %d", resp.StatusCode)
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("lrclib 返回 HTTP %d", status)
 	}
 	return body, nil
 }

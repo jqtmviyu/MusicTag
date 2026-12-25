@@ -44,22 +44,9 @@ func (a *app) undoLastSave() {
 	}
 	path := e.Path
 	tags := tag.FromFlatMap(snap.Tags)
-	go func() {
-		err := tag.ReplaceTags(path, tags)
-		updated, rerr := readEntry(path)
-		a.update(func() {
-			if err != nil {
-				a.notify(tr("撤销失败: ") + err.Error())
-				return
-			}
-			a.hist.Drop(path)
-			if rerr == nil {
-				if cur := a.lib.byPath(path); cur != nil {
-					*cur = *updated
-				}
-			}
-			a.notify(tr("已撤销上一次保存"))
-			a.redraw()
-		})
-	}()
+	a.writeFile(path, func() error {
+		return tag.ReplaceTags(path, tags)
+	}, tr("撤销失败: "), tr("已撤销上一次保存"), func(*tag.FileEntry) {
+		a.hist.Drop(path)
+	})
 }

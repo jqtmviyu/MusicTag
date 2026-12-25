@@ -43,7 +43,7 @@ func (a *app) lyricDialog(c *ui.Context) {
 			if ui.TextArea(c, &a.lyricDraft).Grow(1).Label(tr("歌词内容")).Changed() {
 				e.Tags.Lyrics = a.lyricDraft
 				e.MarkEdited(taglib.Lyrics)
-				a.lib.invalidate()
+				a.lib.touch("lyrics")
 			}
 			ui.Column(c).Gap(6).Padding(10, 12).Background(pageColor(t)).Radius(t.Radius).Children(func() {
 				ui.Text(c, tr("歌词处理")).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
@@ -96,7 +96,7 @@ func (a *app) lyricApplyEntry(e *tag.FileEntry, fn func(string) string) {
 	e.Tags.Lyrics = fn(e.Tags.Lyrics)
 	a.lyricDraft = e.Tags.Lyrics
 	e.MarkEdited(taglib.Lyrics)
-	a.lib.invalidate()
+	a.lib.touch("lyrics")
 }
 
 // lyricAdjustEntry 平移时间轴。
@@ -107,7 +107,7 @@ func (a *app) lyricAdjustEntry(e *tag.FileEntry, offsetMS int) {
 	e.Tags.Lyrics = lyrics.AdjustTimetag(e.Tags.Lyrics, offsetMS)
 	a.lyricDraft = e.Tags.Lyrics
 	e.MarkEdited(taglib.Lyrics)
-	a.lib.invalidate()
+	a.lib.touch("lyrics")
 }
 
 // importLrcPath 选一个 .lrc 读进指定条目，刷新歌词草稿。
@@ -600,14 +600,7 @@ func (a *app) sourceList(c *ui.Context, hint string, list *[]SourceSetting) {
 func (a *app) settingsTag(c *ui.Context) {
 	section(c, tr("标签写入"), func() {
 		formRow(c, tr("ID3v2 版本"), func() {
-			idxs := a.set.ID3v2Version - 3
-			if idxs != 3 {
-				idxs = 1
-			}
-			if ui.Segmented(c, &idxs, "ID3v2.3", "ID3v2.4").Changed() {
-				a.set.ID3v2Version = 3 + idxs
-				a.saveSet()
-			}
+			segmentedChoice(a, c, &a.set.ID3v2Version, id3VersionChoices, nil)
 		})
 		formRow(c, tr("多艺术家连接符"), func() {
 			if ui.TextInput(c, &a.set.ConnectorsArtists).Width(80).Changed() {
@@ -679,14 +672,7 @@ func (a *app) settingsOverwrite(c *ui.Context) {
 	}
 	section(c, tr("网络搜索条件"), func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			titleMode := tr("标题或文件名")
-			if a.set.SearchUseOnlyFilename {
-				titleMode = tr("文件名")
-			}
-			if ui.Select(c, &titleMode, []string{tr("标题或文件名"), tr("文件名")}).Width(140).Changed() {
-				a.set.SearchUseOnlyFilename = titleMode == tr("文件名")
-				a.saveSet()
-			}
+			selectChoice(a, c, &a.set.SearchUseOnlyFilename, titleModeChoices, 140, nil)
 			useArtist := a.set.SearchUseArtist
 			if ui.Checkbox(c, &useArtist, tr("艺术家")).Changed() {
 				a.set.SearchUseArtist = useArtist
@@ -706,20 +692,12 @@ func (a *app) settingsOverwrite(c *ui.Context) {
 			f := f
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, f.label).FontSize(12).Width(64)
-				idx := 0
-				if p, ok := a.set.Overwrite[f.key]; ok && p.Mode == "Skip" {
-					idx = 1
-				}
-				if ui.Segmented(c, &idx, tr("覆盖"), tr("跳过")).Changed() {
-					mode := "SaveToTag"
-					if idx == 1 {
-						mode = "Skip"
-					}
-					p := a.set.Overwrite[f.key]
+				p := a.set.Overwrite[f.key]
+				mode := p.Mode
+				segmentedChoice(a, c, &mode, overwriteChoices, func() {
 					p.Mode = mode
 					a.set.Overwrite[f.key] = p
-					a.saveSet()
-				}
+				})
 			})
 		}
 	})
@@ -744,9 +722,7 @@ func (a *app) settingsLyric(c *ui.Context) {
 		for _, ch := range checks {
 			setCheck(a, c, ch.ptr, ch.label)
 		}
-		if ui.Segmented(c, &a.set.Lyric.TransFormat, tr("仅原文"), tr("两行"), tr("同行"), tr("仅译文"), tr("交替")).Changed() {
-			a.saveSet()
-		}
+		segmentedChoice(a, c, &a.set.Lyric.TransFormat, transFormatChoices, nil)
 		formRow(c, tr("原词与译文连接符"), func() {
 			if ui.TextInput(c, &a.set.Lyric.Connector).Width(60).Changed() {
 				a.saveSet()
@@ -755,14 +731,7 @@ func (a *app) settingsLyric(c *ui.Context) {
 	})
 	section(c, tr("Lrc 文件"), func() {
 		formRow(c, tr("文件编码"), func() {
-			enc := a.set.Lyric.SaveEncoding
-			if enc == "" {
-				enc = "UTF-8"
-			}
-			if ui.Select(c, &enc, lyricEncodingNames).Width(130).Changed() {
-				a.set.Lyric.SaveEncoding = enc
-				a.saveSet()
-			}
+			selectChoice(a, c, &a.set.Lyric.SaveEncoding, lyricEncodingChoices, 130, nil)
 		})
 		formRow(c, tr("保存目录"), func() {
 			hint := tr("和歌曲目录相同")
@@ -783,21 +752,7 @@ func (a *app) settingsLyric(c *ui.Context) {
 			}
 		})
 		formRow(c, tr("文件名格式"), func() {
-			labels := []string{tr("和歌曲文件名相同"), tr("艺术家 - 标题"), tr("标题 - 艺术家")}
-			cur := labels[0]
-			for i, v := range lyricFilenameFormats {
-				if v == a.set.Lyric.SaveNameFormat {
-					cur = labels[i]
-				}
-			}
-			if ui.Select(c, &cur, labels).Width(160).Changed() {
-				for i, label := range labels {
-					if label == cur {
-						a.set.Lyric.SaveNameFormat = lyricFilenameFormats[i]
-					}
-				}
-				a.saveSet()
-			}
+			selectChoice(a, c, &a.set.Lyric.SaveNameFormat, lyricFormatChoices, 160, nil)
 		})
 	})
 }
@@ -851,42 +806,22 @@ func (a *app) settingsFilename(c *ui.Context) {
 func (a *app) settingsMisc(c *ui.Context) {
 	section(c, tr("外观"), func() {
 		formRow(c, tr("主题"), func() {
-			modes := []string{"system", "light", "dark"}
-			labels := []string{tr("跟随系统"), tr("浅色"), tr("深色")}
-			idx := 0
-			for i, m := range modes {
-				if m == appearanceMode() {
-					idx = i
-				}
-			}
-			if ui.Segmented(c, &idx, labels...).Changed() {
-				curAppearance = modes[idx]
-				a.set.Appearance = curAppearance
+			segmentedChoice(a, c, &a.set.Appearance, appearanceChoices, func() {
+				curAppearance = a.set.Appearance
 				applyAppearance(curAppearance)
-				a.saveSet()
 				a.redraw()
-			}
+			})
 		})
 		ui.Text(c, tr("跟随系统会随 macOS 的深浅色自动切换")).FontSize(11).TextColor(c.Theme().TextMuted)
 	})
 	section(c, tr("语言"), func() {
 		formRow(c, tr("界面语言"), func() {
-			langs := []lang{langZh, langEn}
-			labels := []string{"简体中文", "English"}
-			idx := 0
-			for i, l := range langs {
-				if l == curLang {
-					idx = i
-				}
-			}
-			if ui.Segmented(c, &idx, labels...).Changed() {
-				curLang = langs[idx]
-				a.set.Language = langName(curLang)
+			segmentedChoice(a, c, &a.set.Language, languageChoices, func() {
+				curLang = parseLang(a.set.Language)
 				// 同步给 mygo：控件自带文案（搜索框占位、清除按钮等）也跟着变。
 				mygo.App.SetLocale(langTag(curLang))
-				a.saveSet()
 				a.redraw()
-			}
+			})
 		})
 	})
 	section(c, tr("菜单栏与窗口"), func() {

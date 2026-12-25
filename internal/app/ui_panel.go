@@ -117,12 +117,12 @@ func (a *app) field(c *ui.Context, e *tag.FileEntry, label, key string, value *s
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			if ui.Autocomplete(c, value, a.lib.suggestions(sugg)).Label(label).Grow(1).Changed() {
 				e.MarkEdited(key)
-				a.lib.invalidate()
+				a.lib.touch(sugg)
 			}
 			if ghostButton(c, tr("清空")+label, "×", tr("清空")+label) {
 				*value = ""
 				e.MarkEdited(key)
-				a.lib.invalidate()
+				a.lib.touch(sugg)
 			}
 		})
 	})
@@ -139,12 +139,12 @@ func (a *app) fieldPair(c *ui.Context, e *tag.FileEntry,
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				if ui.Autocomplete(c, value, a.lib.suggestions(sugg)).Label(label).Grow(1).Changed() {
 					e.MarkEdited(key)
-					a.lib.invalidate()
+					a.lib.touch(sugg)
 				}
 				if ghostButton(c, tr("清空")+label, "×", tr("清空")+label) {
 					*value = ""
 					e.MarkEdited(key)
-					a.lib.invalidate()
+					a.lib.touch(sugg)
 				}
 			})
 		})
@@ -232,12 +232,12 @@ func trimSpace(s string) string {
 // coverTypeMenu 是原版封面类型子菜单：列出全部 ID3 APIC 类型，
 // 已有封面时把文件里实际的类型打勾；选中后写回文件，没有封面时记住供下次添加使用。
 func (a *app) coverTypeMenu(m *ui.Menu, e *tag.FileEntry) {
-	hasCover := e != nil && e.Cover != nil && (e.Cover.HasCover || len(e.Cover.Data) > 0)
+	withCover := hasCover(e)
 	current := coverTypeLabel(e)
 	for _, kind := range coverTypes {
 		kind := kind
 		it := m.Item(kind)
-		if hasCover {
+		if withCover {
 			it.Checked(current == kind)
 		} else {
 			it.Checked(a.coverType == kind)
@@ -252,7 +252,7 @@ func (a *app) coverTypeMenu(m *ui.Menu, e *tag.FileEntry) {
 // coverContextMenu 是封面缩略图右键菜单，对应原版的「添加封面 / 更改分辨率 /
 // 删除封面 / 打开封面 / 提取封面 / 封面类型」。
 func (a *app) coverContextMenu(m *ui.Menu, e *tag.FileEntry) {
-	hasCover := e != nil && e.Cover != nil && (e.Cover.HasCover || len(e.Cover.Data) > 0)
+	withCover := hasCover(e)
 	m.Submenu(tr("添加封面"), func(m *ui.Menu) {
 		if m.Item(tr("选择本地文件…")).Chosen() {
 			a.pickCover()
@@ -261,16 +261,16 @@ func (a *app) coverContextMenu(m *ui.Menu, e *tag.FileEntry) {
 			a.downloadCoverCurrent()
 		}
 	})
-	if m.Item(tr("更改分辨率")).Disabled(!hasCover).Chosen() {
+	if m.Item(tr("更改分辨率")).Disabled(!withCover).Chosen() {
 		a.resizeCover()
 	}
-	if m.Item(tr("删除封面")).Disabled(!hasCover).Chosen() {
+	if m.Item(tr("删除封面")).Disabled(!withCover).Chosen() {
 		a.removeCover()
 	}
-	if m.Item(tr("打开封面")).Disabled(!hasCover).Chosen() {
+	if m.Item(tr("打开封面")).Disabled(!withCover).Chosen() {
 		a.openCover()
 	}
-	if m.Item(tr("提取封面")).Disabled(!hasCover).Chosen() {
+	if m.Item(tr("提取封面")).Disabled(!withCover).Chosen() {
 		a.extractCoverCurrent()
 	}
 	m.Submenu(tr("封面类型"), func(m *ui.Menu) { a.coverTypeMenu(m, e) })
@@ -279,8 +279,14 @@ func (a *app) coverContextMenu(m *ui.Menu, e *tag.FileEntry) {
 // coverField 画出封面缩略图、右边的格式/尺寸/体积信息和「覆盖」勾选框。
 func (a *app) coverField(c *ui.Context, e *tag.FileEntry) {
 	t := c.Theme()
-	hasCover := e.Cover != nil && (e.Cover.HasCover || len(e.Cover.Data) > 0)
-	if hasCover && !a.coverReady(e) {
+	withCover := hasCover(e)
+	if !withCover && a.coverCache != nil {
+		a.coverCache = nil
+		a.coverCacheSrc = nil
+		a.coverCachePath = ""
+		a.coverInfo = coverInfo{}
+	}
+	if withCover && !a.coverReady(e) {
 		a.requestCover(e)
 	}
 	ui.Row(c).AlignItems(ui.Start).Gap(10).MarginTop(4).Children(func() {
@@ -290,7 +296,7 @@ func (a *app) coverField(c *ui.Context, e *tag.FileEntry) {
 				ui.Image(c, a.coverCache).Size(146, 146).Fit(ui.Contain)
 			} else {
 				ui.Box(c).Fill().Center().Children(func() {
-					if hasCover {
+					if withCover {
 						ui.Spinner(c)
 					} else {
 						ui.Column(c).AlignItems(ui.Center).Gap(4).Children(func() {
@@ -322,7 +328,7 @@ func (a *app) coverField(c *ui.Context, e *tag.FileEntry) {
 
 // coverMetaLines 返回封面右侧四行元信息：格式、尺寸、体积、类型。
 func (a *app) coverMetaLines(e *tag.FileEntry) []string {
-	if e == nil || e.Cover == nil || (!e.Cover.HasCover && len(e.Cover.Data) == 0) {
+	if !hasCover(e) {
 		return nil
 	}
 	if a.coverReady(e) && a.coverInfo.valid {

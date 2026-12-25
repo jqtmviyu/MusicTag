@@ -3,7 +3,6 @@ package source
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,7 +21,7 @@ func NewITunes(country string) *ITunesSource {
 	if country == "" {
 		country = "US"
 	}
-	return &ITunesSource{client: &http.Client{}, country: country}
+	return &ITunesSource{client: sharedClient, country: country}
 }
 
 func (i *ITunesSource) Name() string { return "itunes" }
@@ -38,14 +37,16 @@ func (i *ITunesSource) Search(query string, limit int) ([]SearchResult, error) {
 		"limit":   {strconv.Itoa(limit)},
 		"country": {i.country},
 	}
-	resp, err := i.client.Get("https://itunes.apple.com/search?" + params.Encode())
+	req, err := newRequest("GET", "https://itunes.apple.com/search?"+params.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	status, body, err := doRequest(i.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("iTunes 搜索请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("iTunes 搜索 HTTP %d", status)
 	}
 	var data struct {
 		Results []struct {

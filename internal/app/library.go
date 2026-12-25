@@ -46,6 +46,15 @@ type library struct {
 	entriesGen int
 	suggCache  map[string][]string
 
+	// rev 在内容或结构变化时递增，视图缓存（如行文本）据此失效。
+	rev uint64
+
+	// pathIdx 缓存路径到下标的映射；条目结构或路径变化后由 invalidateEntries 失效。
+	pathIdx  map[string]int
+	idxLen   int
+	idxHead  *tag.FileEntry
+	idxValid bool
+
 	// relRoot/relCache 缓存条目到扫描根目录的相对路径，表格每帧每格都要用。
 	relRoot  string
 	relCache map[string]string
@@ -63,12 +72,23 @@ func newLibrary() *library {
 // invalidate 让可见顺序在下一帧重算，标签被编辑或条目被替换后调用。
 func (l *library) invalidate() {
 	l.visValid = false
+	l.rev++
+}
+
+// touch 标记某个标签字段被编辑：过滤或排序不依赖它时保留可见顺序，只刷新行文本。
+func (l *library) touch(field string) {
+	l.rev++
+	if strings.TrimSpace(l.filter) != "" || (l.sort.Column != "" && columnField(l.sort.Column) == field) {
+		l.visValid = false
+	}
 }
 
 // invalidateEntries 在条目增删、重排或整批重读后调用，同时清掉下拉候选和合计缓存。
 func (l *library) invalidateEntries() {
 	l.visValid = false
+	l.rev++
 	l.entriesGen++
+	l.idxValid = false
 	l.suggCache = nil
 	l.totalsValid = false
 }
@@ -109,25 +129,23 @@ func (l *library) visible() []int {
 
 // sortBy 按 l.sort 对下标排序：先把比较键各算一次，避免比较函数里反复解析标签和转小写。
 func (l *library) sortBy(vis []int) {
-	keys := make([]string, len(vis))
+	items := make([]struct {
+		key string
+		idx int
+	}, len(vis))
 	for n, i := range vis {
-		keys[n] = l.sortKey(l.entries[i], l.sort.Column)
+		items[n].key = l.sortKey(l.entries[i], l.sort.Column)
+		items[n].idx = i
 	}
-	idx := make([]int, len(vis))
-	for i := range idx {
-		idx[i] = i
-	}
-	sort.SliceStable(idx, func(a, b int) bool {
+	sort.SliceStable(items, func(a, b int) bool {
 		if l.sort.Descending {
-			return keys[idx[a]] > keys[idx[b]]
+			return items[a].key > items[b].key
 		}
-		return keys[idx[a]] < keys[idx[b]]
+		return items[a].key < items[b].key
 	})
-	out := make([]int, len(vis))
-	for i, k := range idx {
-		out[i] = vis[k]
+	for n, it := range items {
+		vis[n] = it.idx
 	}
-	copy(vis, out)
 }
 
 // sortKey 返回某列的比较键：文本列转小写，数值列左补零以便按字符串大小比较。
@@ -146,7 +164,7 @@ func (l *library) sortKey(e *tag.FileEntry, col string) string {
 	case "filename":
 		return strings.ToLower(e.Filename)
 	case "filedir":
-		return strings.ToLower(filepath.Dir(relPath(l.dir, e.Path)))
+		return strings.ToLower(filepath.Dir(l.rel(e.Path)))
 	case "tagtypes":
 		return strings.ToLower(tagTypeOf(e))
 	case "title":
@@ -172,7 +190,7 @@ func (l *library) sortKey(e *tag.FileEntry, col string) string {
 	case "comment":
 		return strings.ToLower(previewText(tagStr(func(t *tag.CommonTags) string { return t.Comment })))
 	case "haspicture":
-		if e.Cover != nil && (e.Cover.HasCover || len(e.Cover.Data) > 0) {
+		if hasCover(e) {
 			return "1"
 		}
 		return "0"
@@ -204,7 +222,7 @@ func (l *library) sortKey(e *tag.FileEntry, col string) string {
 	case "updatetime":
 		return fmt.Sprintf("%020d", e.ModTime.Unix())
 	}
-	return strings.ToLower(relPath(l.dir, e.Path))
+	return strings.ToLower(l.rel(e.Path))
 }
 
 func padNum(s string) string {
@@ -278,12 +296,34 @@ func (l *library) entry(i int) *tag.FileEntry {
 
 // indexOfPath 返回路径在 entries 里的下标，找不到返回 -1。
 func (l *library) indexOfPath(path string) int {
-	for i, e := range l.entries {
-		if e != nil && e.Path == path {
-			return i
-		}
+	l.ensurePathIndex()
+	if i, ok := l.pathIdx[path]; ok {
+		return i
 	}
 	return -1
+}
+
+// ensurePathIndex 按需建路径索引；直接替换 entries 时也能靠长度和首指针发现变化。
+func (l *library) ensurePathIndex() {
+	var head *tag.FileEntry
+	if len(l.entries) > 0 {
+		head = l.entries[0]
+	}
+	if l.idxValid && l.idxLen == len(l.entries) && l.idxHead == head {
+		return
+	}
+	l.pathIdx = make(map[string]int, len(l.entries))
+	for i, e := range l.entries {
+		if e == nil {
+			continue
+		}
+		if _, ok := l.pathIdx[e.Path]; !ok {
+			l.pathIdx[e.Path] = i
+		}
+	}
+	l.idxLen = len(l.entries)
+	l.idxHead = head
+	l.idxValid = true
 }
 
 // selectionTotals 统计当前选中（勾选的优先，否则当前行）的条数、总时长和总大小。
@@ -313,10 +353,8 @@ func (l *library) selectionTotals() (n int, ms int64, size int64) {
 
 // byPath 按绝对路径找条目；重新扫描后用它替换可能失效的指针。
 func (l *library) byPath(path string) *tag.FileEntry {
-	for _, e := range l.entries {
-		if e != nil && e.Path == path {
-			return e
-		}
+	if i := l.indexOfPath(path); i >= 0 {
+		return l.entry(i)
 	}
 	return nil
 }
@@ -355,32 +393,28 @@ func matchesField(e *tag.FileEntry, kw, field string) bool {
 	if e.Error != "" {
 		return true
 	}
-	has := func(s string) bool {
+	contains := func(s string) bool {
 		return s != "" && strings.Contains(strings.ToLower(s), kw)
 	}
 	switch field {
 	case "title":
-		return e.Tags != nil && has(e.Tags.Title)
+		return e.Tags != nil && contains(e.Tags.Title)
 	case "artist":
-		return e.Tags != nil && has(e.Tags.Artist)
+		return e.Tags != nil && contains(e.Tags.Artist)
 	case "album":
-		return e.Tags != nil && has(e.Tags.Album)
+		return e.Tags != nil && contains(e.Tags.Album)
 	case "filename":
-		return has(e.Filename)
+		return contains(e.Filename)
 	}
-	if has(e.Filename) {
+	if contains(e.Filename) {
 		return true
 	}
 	if e.Tags == nil {
 		return false
 	}
 	t := e.Tags
-	for _, f := range []string{t.Title, t.Artist, t.Album, t.AlbumArtist, t.Genre, t.Comment} {
-		if has(f) {
-			return true
-		}
-	}
-	return false
+	return contains(t.Title) || contains(t.Artist) || contains(t.Album) ||
+		contains(t.AlbumArtist) || contains(t.Genre) || contains(t.Comment)
 }
 
 // suggestions 返回某个字段在现有条目里出现过的值，按出现次数从多到少排。
@@ -499,13 +533,19 @@ func columnField(col string) string {
 	if _, ok := columnTitles[col]; ok {
 		return col
 	}
-	for name, title := range columnTitles {
-		if title == col {
-			return name
-		}
+	if name, ok := columnNameByTitle[col]; ok {
+		return name
 	}
 	return col
 }
+
+var columnNameByTitle = func() map[string]string {
+	out := make(map[string]string, len(columnTitles))
+	for name, title := range columnTitles {
+		out[title] = name
+	}
+	return out
+}()
 
 // relPath 返回 entry 相对扫描根目录的路径，用于显示。
 func relPath(root, path string) string {

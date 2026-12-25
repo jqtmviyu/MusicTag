@@ -3,7 +3,6 @@ package source
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,7 +15,7 @@ type NeteaseSource struct {
 }
 
 func NewNetease() *NeteaseSource {
-	return &NeteaseSource{client: &http.Client{}}
+	return &NeteaseSource{client: sharedClient}
 }
 
 func (n *NeteaseSource) Name() string { return "netease" }
@@ -35,33 +34,29 @@ func (n *NeteaseSource) Search(query string, limit int) ([]SearchResult, error) 
 		"offset": {"0"},
 	}
 
-	req, err := http.NewRequest("POST", apiURL, strings.NewReader(params.Encode()))
+	req, err := newRequest("POST", apiURL, strings.NewReader(params.Encode()),
+		[2]string{"Content-Type", "application/x-www-form-urlencoded"},
+		[2]string{"Referer", "https://music.163.com/"},
+		[2]string{"Cookie", "os=pc; appver=2.9.7"},
+	)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-	req.Header.Set("Referer", "https://music.163.com/")
-	req.Header.Set("Cookie", "os=pc; appver=2.9.7")
-
-	resp, err := n.client.Do(req)
+	status, body, err := doRequest(n.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("网易云搜索请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("网易云搜索 HTTP %d", status)
 	}
 
 	var data struct {
 		Result struct {
 			Songs []struct {
-				ID      int    `json:"id"`
-				Name    string `json:"name"`
-				Dt      int64  `json:"dt"` // 时长毫秒
-				Ar      []struct {
+				ID   int    `json:"id"`
+				Name string `json:"name"`
+				Dt   int64  `json:"dt"` // 时长毫秒
+				Ar   []struct {
 					Name string `json:"name"`
 				} `json:"ar"`
 				Al struct {
@@ -84,15 +79,15 @@ func (n *NeteaseSource) Search(query string, limit int) ([]SearchResult, error) 
 			artists[i] = a.Name
 		}
 		results = append(results, SearchResult{
-			Source:      "netease",
-			SourceID:    fmt.Sprintf("%d", s.ID),
-			Title:       s.Name,
-			Artist:      strings.Join(artists, "/"),
-			Album:       s.Al.Name,
-			AlbumID:     fmt.Sprintf("%d", s.Al.ID),
-			DurationMS:  s.Dt,
-			CoverURL:    s.Al.Pic,
-			LyricsURL:   fmt.Sprintf("https://music.163.com/api/song/lyric?os=pc&id=%d&lv=-1&kv=-1&tv=-1", s.ID),
+			Source:     "netease",
+			SourceID:   fmt.Sprintf("%d", s.ID),
+			Title:      s.Name,
+			Artist:     strings.Join(artists, "/"),
+			Album:      s.Al.Name,
+			AlbumID:    fmt.Sprintf("%d", s.Al.ID),
+			DurationMS: s.Dt,
+			CoverURL:   s.Al.Pic,
+			LyricsURL:  fmt.Sprintf("https://music.163.com/api/song/lyric?os=pc&id=%d&lv=-1&kv=-1&tv=-1", s.ID),
 		})
 	}
 	return results, nil
@@ -103,22 +98,16 @@ func (n *NeteaseSource) GetLyrics(result *SearchResult) (string, string, error) 
 		return "", "", fmt.Errorf("无歌词 URL")
 	}
 
-	req, err := http.NewRequest("GET", result.LyricsURL, nil)
+	req, err := newRequest("GET", result.LyricsURL, nil, [2]string{"Referer", "https://music.163.com/"})
 	if err != nil {
 		return "", "", err
 	}
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-	req.Header.Set("Referer", "https://music.163.com/")
-
-	resp, err := n.client.Do(req)
+	status, body, err := doRequest(n.client, req)
 	if err != nil {
 		return "", "", fmt.Errorf("获取歌词失败: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", "", err
+	if status != http.StatusOK {
+		return "", "", fmt.Errorf("获取歌词失败: HTTP %d", status)
 	}
 
 	var data struct {

@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,7 +17,7 @@ type KuwoSource struct {
 }
 
 func NewKuwo() *KuwoSource {
-	return &KuwoSource{client: &http.Client{}}
+	return &KuwoSource{client: sharedClient}
 }
 
 func (k *KuwoSource) Name() string { return "kuwo" }
@@ -31,37 +30,33 @@ func (k *KuwoSource) Search(query string, limit int) ([]SearchResult, error) {
 	// 酷我搜索接口（反编译报告确认可用）
 	apiURL := "https://search.kuwo.cn/r.s"
 	params := url.Values{
-		"all":         {query},
-		"ft":          {"music"},
-		"itemset":     {"web_2013"},
-		"client":      {"kt"},
-		"pn":          {"1"},
-		"rn":          {fmt.Sprintf("%d", limit)},
-		"rformat":     {"json"},
-		"encoding":    {"utf8"},
-		"pcmp4":       {"1"},
-		"vipver":      {"MUSIC_9.1.1.2"},
-		"platform":    {"WEB"},
+		"all":      {query},
+		"ft":       {"music"},
+		"itemset":  {"web_2013"},
+		"client":   {"kt"},
+		"pn":       {"1"},
+		"rn":       {fmt.Sprintf("%d", limit)},
+		"rformat":  {"json"},
+		"encoding": {"utf8"},
+		"pcmp4":    {"1"},
+		"vipver":   {"MUSIC_9.1.1.2"},
+		"platform": {"WEB"},
 	}
 
-	req, err := http.NewRequest("GET", apiURL+"?"+params.Encode(), nil)
+	req, err := newRequest("GET", apiURL+"?"+params.Encode(), nil,
+		[2]string{"Referer", "https://www.kuwo.cn/"},
+		[2]string{"cs", "00"},
+		[2]string{"Cookie", "kw_token=MusicTag"},
+	)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-	req.Header.Set("Referer", "https://www.kuwo.cn/")
-	req.Header.Set("cs", "00")
-	req.Header.Set("Cookie", "kw_token=MusicTag")
-
-	resp, err := k.client.Do(req)
+	status, body, err := doRequest(k.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("酷我搜索请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("酷我搜索 HTTP %d", status)
 	}
 
 	// 酷我返回的是单引号包起来的 JSON，标准库不认，先转成双引号。
@@ -111,22 +106,16 @@ func (k *KuwoSource) GetLyrics(result *SearchResult) (string, string, error) {
 		return "", "", fmt.Errorf("无歌词 URL")
 	}
 
-	req, err := http.NewRequest("GET", result.LyricsURL, nil)
+	req, err := newRequest("GET", result.LyricsURL, nil, [2]string{"Referer", "https://www.kuwo.cn/"})
 	if err != nil {
 		return "", "", err
 	}
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-	req.Header.Set("Referer", "https://www.kuwo.cn/")
-
-	resp, err := k.client.Do(req)
+	status, body, err := doRequest(k.client, req)
 	if err != nil {
 		return "", "", fmt.Errorf("获取歌词失败: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", "", err
+	if status != http.StatusOK {
+		return "", "", fmt.Errorf("获取歌词失败: HTTP %d", status)
 	}
 
 	var data struct {

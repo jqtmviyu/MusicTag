@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,7 +17,7 @@ type QQSource struct {
 }
 
 func NewQQ() *QQSource {
-	return &QQSource{client: &http.Client{Timeout: 15e9}}
+	return &QQSource{client: sharedClient}
 }
 
 func (q *QQSource) Name() string { return "qq" }
@@ -37,22 +36,16 @@ func (q *QQSource) Search(query string, limit int) ([]SearchResult, error) {
 		"n":        {fmt.Sprintf("%d", limit)},
 	}
 
-	req, err := http.NewRequest("GET", apiURL+"?"+params.Encode(), nil)
+	req, err := newRequest("GET", apiURL+"?"+params.Encode(), nil, [2]string{"Referer", "https://y.qq.com/"})
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-	req.Header.Set("Referer", "https://y.qq.com/")
-
-	resp, err := q.client.Do(req)
+	status, body, err := doRequest(q.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("QQ 音乐搜索请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("QQ 音乐搜索 HTTP %d", status)
 	}
 
 	// new_json=1 下字段是 mid/title/name，旧字段 songmid/songname 不存在。
@@ -128,23 +121,19 @@ func (q *QQSource) GetLyrics(result *SearchResult) (string, string, error) {
 			"param":  map[string]any{"songMID": mid, "songID": 0},
 		},
 	})
-	req, err := http.NewRequest("POST", "https://u.y.qq.com/cgi-bin/musicu.fcg", bytes.NewReader(payload))
+	req, err := newRequest("POST", "https://u.y.qq.com/cgi-bin/musicu.fcg", bytes.NewReader(payload),
+		[2]string{"Referer", "https://y.qq.com/"},
+		[2]string{"Content-Type", "application/json"},
+	)
 	if err != nil {
 		return "", "", err
 	}
-	req.Header.Set("User-Agent", commonHeaders()["User-Agent"])
-	req.Header.Set("Referer", "https://y.qq.com/")
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := q.client.Do(req)
+	status, body, err := doRequest(q.client, req)
 	if err != nil {
 		return "", "", fmt.Errorf("获取歌词失败: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", "", err
+	if status != http.StatusOK {
+		return "", "", fmt.Errorf("获取歌词失败: HTTP %d", status)
 	}
 
 	var data struct {

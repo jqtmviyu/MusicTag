@@ -40,9 +40,8 @@ type AudioProperties struct {
 	Format     string
 }
 
-// CoverArt 表示嵌入的封面图片。
+// CoverArt 表示嵌入的封面图片元信息；图片字节按需从文件读取，不常驻条目。
 type CoverArt struct {
-	Data     []byte
 	MimeType string
 	HasCover bool
 	// Type 是原版 ID3 的图片类型名（Front Cover 等），Count 是文件里嵌了几张图。
@@ -231,7 +230,7 @@ func ReadFile(path string) (*FileEntry, error) {
 	orig := *entry.Tags
 	entry.Orig = &orig
 
-	entry.Cover = &CoverArt{}
+	entry.Cover = nil
 	props, err := taglib.ReadProperties(path)
 	if err != nil {
 		entry.Error = fmt.Sprintf("读取属性失败: %v", err)
@@ -247,10 +246,12 @@ func ReadFile(path string) (*FileEntry, error) {
 		}
 		// Properties.Images 是 TagLib 给出的封面元数据，不包含图片字节。
 		if len(props.Images) > 0 {
-			entry.Cover.HasCover = true
-			entry.Cover.MimeType = props.Images[0].MIMEType
-			entry.Cover.Type = props.Images[0].Type
-			entry.Cover.Count = len(props.Images)
+			entry.Cover = &CoverArt{
+				HasCover: true,
+				MimeType: props.Images[0].MIMEType,
+				Type:     props.Images[0].Type,
+				Count:    len(props.Images),
+			}
 		}
 	}
 	return entry, nil

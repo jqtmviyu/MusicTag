@@ -175,7 +175,12 @@ func (a *app) table(c *ui.Context) {
 		if e == nil {
 			return
 		}
-		text := a.cellText(colDefs[col].Name, e)
+		name := colDefs[col].Name
+		text, ok := a.rowCache.get(e, a.lib, name)
+		if !ok {
+			text = a.cellText(name, e)
+			a.rowCache.put(e, a.lib, name, text)
+		}
 		txt := ui.Text(c, text).SingleLine()
 		if e.Error != "" {
 			txt.TextColor(t.Danger)
@@ -269,6 +274,57 @@ func (a *app) invalidateColumns() {
 	a.colsLayoutValid = false
 }
 
+// rowTextCache 缓存最近可见行的单元格文本，避免每帧重复截取歌词、格式化和翻译。
+// 只保留固定数量的行，条目版本或界面语言变化时整体失效。
+type rowTextCache struct {
+	rev  uint64
+	lang lang
+	rows map[*tag.FileEntry]map[string]string
+	keys []*tag.FileEntry
+	next int
+}
+
+const rowCacheLimit = 128
+
+func (rc *rowTextCache) sync(lib *library) {
+	if rc.rows != nil && rc.rev == lib.rev && rc.lang == curLang {
+		return
+	}
+	rc.rev = lib.rev
+	rc.lang = curLang
+	rc.rows = make(map[*tag.FileEntry]map[string]string, 64)
+	clear(rc.keys)
+	rc.keys = rc.keys[:0]
+	rc.next = 0
+}
+
+func (rc *rowTextCache) get(e *tag.FileEntry, lib *library, col string) (string, bool) {
+	rc.sync(lib)
+	row := rc.rows[e]
+	if row == nil {
+		return "", false
+	}
+	v, ok := row[col]
+	return v, ok
+}
+
+func (rc *rowTextCache) put(e *tag.FileEntry, lib *library, col, text string) {
+	rc.sync(lib)
+	row := rc.rows[e]
+	if row == nil {
+		row = make(map[string]string, 8)
+		rc.rows[e] = row
+		if len(rc.keys) < rowCacheLimit {
+			rc.keys = append(rc.keys, e)
+		} else {
+			delete(rc.rows, rc.keys[rc.next])
+			rc.keys[rc.next] = e
+			rc.next = (rc.next + 1) % rowCacheLimit
+		}
+	}
+	row[col] = text
+}
+
 // columnTitle 返回列的中文表头。
 func columnTitle(name string) string {
 	if t, ok := columnTitles[name]; ok {
@@ -338,7 +394,7 @@ func (a *app) cellText(name string, e *tag.FileEntry) string {
 	case "comment":
 		return previewText(tagText(e, func(x *tag.CommonTags) string { return x.Comment }))
 	case "haspicture":
-		if e.Cover != nil && (e.Cover.HasCover || len(e.Cover.Data) > 0) {
+		if hasCover(e) {
 			return "✓"
 		}
 		return ""
