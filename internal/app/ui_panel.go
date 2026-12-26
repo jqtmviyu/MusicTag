@@ -37,9 +37,6 @@ func (a *app) panel(c *ui.Context) {
 				}
 				ui.Column(c).Gap(2).Padding(0, 0, 6, 0).Children(func() {
 					ui.Text(c, e.Filename).FontSize(13).FontWeight(600).SingleLine().TruncateMiddle()
-					if e.Props != nil && e.Props.Format != "" {
-						ui.Badge(c, formatLabel(e.Props.Format))
-					}
 				})
 				a.field(c, e, tr("标题"), taglib.Title, &e.Tags.Title, "title")
 				a.field(c, e, tr("艺术家"), taglib.Artist, &e.Tags.Artist, "artist")
