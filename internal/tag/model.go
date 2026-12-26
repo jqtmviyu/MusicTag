@@ -68,12 +68,70 @@ type FileEntry struct {
 }
 
 // MarkEdited 记下某个字段被用户改过，保存时按它决定写哪些。
+// 有原始值时按字段当前值是否偏离原始值来判定，改回原值就自动不再算改过。
 func (e *FileEntry) MarkEdited(key string) {
+	if e.Orig != nil && e.Tags != nil {
+		if e.Edited == nil {
+			e.Edited = map[string]bool{}
+		}
+		if e.Tags.Value(key) == e.Orig.Value(key) {
+			delete(e.Edited, key)
+		} else {
+			e.Edited[key] = true
+		}
+		e.Dirty = len(e.Edited) > 0
+		return
+	}
 	if e.Edited == nil {
 		e.Edited = map[string]bool{}
 	}
 	e.Edited[key] = true
 	e.Dirty = true
+}
+
+// Value 按 taglib 字段键取出当前值，未知键返回空串。
+func (t *CommonTags) Value(key string) string {
+	if t == nil {
+		return ""
+	}
+	switch key {
+	case taglib.Title:
+		return t.Title
+	case taglib.Artist:
+		return t.Artist
+	case taglib.Album:
+		return t.Album
+	case taglib.AlbumArtist:
+		return t.AlbumArtist
+	case taglib.Date:
+		return t.Date
+	case taglib.Genre:
+		return t.Genre
+	case taglib.TrackNumber:
+		return t.TrackNumber
+	case taglib.DiscNumber:
+		return t.DiscNumber
+	case taglib.Comment:
+		return t.Comment
+	case taglib.Composer:
+		return t.Composer
+	case taglib.Lyricist:
+		return t.Lyricist
+	case taglib.Lyrics:
+		return t.Lyrics
+	}
+	return ""
+}
+
+// Revert 把内存里的标签还原成读入时的原始值，丢弃未保存的修改。
+func (e *FileEntry) Revert() bool {
+	if e == nil || !e.Dirty || e.Orig == nil || e.Tags == nil {
+		return false
+	}
+	*e.Tags = *e.Orig
+	e.Edited = nil
+	e.Dirty = false
+	return true
 }
 
 // FromTaglibMap 将 taglib 的 map[string][]string 转换为 CommonTags。

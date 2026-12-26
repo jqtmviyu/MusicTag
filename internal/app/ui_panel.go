@@ -37,19 +37,8 @@ func (a *app) panel(c *ui.Context) {
 				}
 				ui.Column(c).Gap(2).Padding(0, 0, 6, 0).Children(func() {
 					ui.Text(c, e.Filename).FontSize(13).FontWeight(600).SingleLine().TruncateMiddle()
-					var badges []string
-					if e.Dirty {
-						badges = append(badges, tr("已修改未保存"))
-					}
 					if e.Props != nil && e.Props.Format != "" {
-						badges = append(badges, formatLabel(e.Props.Format))
-					}
-					if len(badges) > 0 {
-						ui.Row(c).Gap(6).Children(func() {
-							for _, b := range badges {
-								ui.Badge(c, b)
-							}
-						})
+						ui.Badge(c, formatLabel(e.Props.Format))
 					}
 				})
 				a.field(c, e, tr("标题"), taglib.Title, &e.Tags.Title, "title")
@@ -113,17 +102,9 @@ func formatLabel(s string) string {
 // 并记下改过的键，保存时据此把清空的字段也写回空值。
 func (a *app) field(c *ui.Context, e *tag.FileEntry, label, key string, value *string, sugg string) {
 	ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(c.Theme().TextMuted)
+		panelFieldLabel(c, label, e.Edited[key])
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			if ui.Autocomplete(c, value, a.lib.suggestions(sugg)).Label(label).Grow(1).Changed() {
-				e.MarkEdited(key)
-				a.lib.touch(sugg)
-			}
-			if ghostButton(c, tr("清空")+label, "×", tr("清空")+label) {
-				*value = ""
-				e.MarkEdited(key)
-				a.lib.touch(sugg)
-			}
+			a.tagInput(c, e, label, key, value, sugg)
 		})
 	})
 }
@@ -135,17 +116,9 @@ func (a *app) fieldPair(c *ui.Context, e *tag.FileEntry,
 ) {
 	half := func(label, key string, value *string, sugg string) {
 		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(c.Theme().TextMuted)
+			panelFieldLabel(c, label, e.Edited[key])
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				if ui.Autocomplete(c, value, a.lib.suggestions(sugg)).Label(label).Grow(1).Changed() {
-					e.MarkEdited(key)
-					a.lib.touch(sugg)
-				}
-				if ghostButton(c, tr("清空")+label, "×", tr("清空")+label) {
-					*value = ""
-					e.MarkEdited(key)
-					a.lib.touch(sugg)
-				}
+				a.tagInput(c, e, label, key, value, sugg)
 			})
 		})
 	}
@@ -155,15 +128,48 @@ func (a *app) fieldPair(c *ui.Context, e *tag.FileEntry,
 	})
 }
 
+// panelFieldLabel 画字段名；字段有未保存修改时用警示色，和表格里对应单元格的底色呼应。
+func panelFieldLabel(c *ui.Context, label string, dirty bool) {
+	t := c.Theme()
+	col := t.TextMuted
+	if dirty {
+		col = t.Warning
+	}
+	ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(col)
+}
+
+// tagInput 画带历史候选的输入框和清空按钮；已修改的字段给输入框加淡底色和警示边框。
+func (a *app) tagInput(c *ui.Context, e *tag.FileEntry, label, key string, value *string, sugg string) {
+	t := c.Theme()
+	in := ui.Autocomplete(c, value, a.lib.suggestions(sugg)).Label(label).Grow(1)
+	if e.Edited[key] {
+		in = in.Background(dirtyTint(t)).Border(1, t.Warning)
+	}
+	if in.Changed() {
+		e.MarkEdited(key)
+		a.lib.touch(sugg)
+	}
+	if ghostButton(c, tr("清空")+label, "×", tr("清空")+label) {
+		*value = ""
+		e.MarkEdited(key)
+		a.lib.touch(sugg)
+	}
+}
+
 // lyricField 在左栏显示一行歌词预览，点右侧按钮打开歌词编辑器。
 func (a *app) lyricField(c *ui.Context, e *tag.FileEntry) {
 	t := c.Theme()
+	dirty := e.Edited[taglib.Lyrics]
 	ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, tr("歌词")).FontSize(11).FontWeight(500).TextColor(t.TextMuted)
+		panelFieldLabel(c, tr("歌词"), dirty)
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			preview := lyricPreview(e)
+			bg, border := cardColor(t), t.Border
+			if dirty {
+				bg, border = dirtyTint(t), t.Warning
+			}
 			box := ui.Box(c).Grow(1).Height(28).Padding(0, 8).AlignItems(ui.Center).
-				Background(cardColor(t)).Border(1, t.Border).Radius(t.Radius).Children(func() {
+				Background(bg).Border(1, border).Radius(t.Radius).Children(func() {
 				if preview == "" {
 					ui.Text(c, tr("（无歌词）")).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				} else {

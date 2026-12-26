@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -116,6 +117,8 @@ func (a *app) loadDir(dir string) {
 			}
 		})
 		flush()
+		// 标签读取用的 WASM 实例会瞬时占不少线性内存，扫描结束后把空闲堆页还给系统。
+		debug.FreeOSMemory()
 		a.update(func() {
 			a.lib.scanning = false
 			if err != nil {
@@ -469,7 +472,6 @@ func (a *app) applyMatch() {
 	set("artist", taglib.Artist, &e.Tags.Artist, r.Artist)
 	set("album", taglib.Album, &e.Tags.Album, r.Album)
 	if changed {
-		e.Dirty = true
 		a.lib.invalidate()
 	}
 	// 歌词和封面单独获取，各自受策略控制。
@@ -514,7 +516,6 @@ func (a *app) applyMatch() {
 			if wantLyric && lerr == nil && lyrics != "" && cur.Tags != nil {
 				cur.Tags.Lyrics = lyrics
 				cur.MarkEdited(taglib.Lyrics)
-				cur.Dirty = true
 				a.lib.touch("lyrics")
 			}
 			if coverWritten {
@@ -576,7 +577,6 @@ func (a *app) downloadLyricsCurrent() {
 				}
 				cur.Tags.Lyrics = out
 				cur.MarkEdited(taglib.Lyrics)
-				cur.Dirty = true
 				a.lib.invalidate()
 				if a.lyricPath == path {
 					a.lyricDraft = out

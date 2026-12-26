@@ -232,7 +232,6 @@ func (a *app) backfillWith(idxs []int, pattern string) {
 		for _, k := range keys {
 			e.MarkEdited(k)
 		}
-		e.Dirty = true
 		done++
 	}
 	a.lib.invalidateEntries()
@@ -256,7 +255,6 @@ func (a *app) backfillRegex(idxs []int, rule filename.RegexRule) {
 		for _, k := range keys {
 			e.MarkEdited(k)
 		}
-		e.Dirty = true
 		done++
 	}
 	a.lib.invalidateEntries()
@@ -333,7 +331,6 @@ func (a *app) batchLyrics() {
 						}
 						cur.Tags.Lyrics = out
 						cur.MarkEdited(taglib.Lyrics)
-						cur.Dirty = true
 						if a.lyricPath == j.path {
 							a.lyricDraft = out
 						}
@@ -486,7 +483,6 @@ func (a *app) convertChineseSelected(toTraditional bool) {
 		for _, k := range []string{taglib.Title, taglib.Artist, taglib.Album, taglib.AlbumArtist, taglib.Composer, taglib.Lyricist, taglib.Comment, taglib.Lyrics} {
 			e.MarkEdited(k)
 		}
-		e.Dirty = true
 		done++
 	}
 	a.lib.invalidateEntries()
@@ -516,7 +512,6 @@ func (a *app) batchLyricOp(label string, fn func(string) string) {
 		}
 		e.Tags.Lyrics = out
 		e.MarkEdited(taglib.Lyrics)
-		e.Dirty = true
 		if a.lyricPath == e.Path {
 			a.lyricDraft = out
 		}
@@ -615,7 +610,6 @@ func (a *app) batchImportLrc() {
 		}
 		e.Tags.Lyrics = string(b)
 		e.MarkEdited(taglib.Lyrics)
-		e.Dirty = true
 		if a.lyricPath == e.Path {
 			a.lyricDraft = e.Tags.Lyrics
 		}
@@ -650,7 +644,6 @@ func (a *app) importLrc(i int) {
 	e.Tags.Lyrics = string(b)
 	a.lyricDraft = e.Tags.Lyrics
 	e.MarkEdited(taglib.Lyrics)
-	e.Dirty = true
 	a.lib.invalidate()
 	a.notify(tr("已导入歌词"))
 	a.redraw()

@@ -87,6 +87,7 @@ func (a *app) fileMenu(m *ui.Menu) {
 
 func (a *app) editMenu(m *ui.Menu) {
 	a.item(m, tr("撤销上次保存"), ui.Cmd, ui.KeyZ, a.undoLastSave)
+	a.item(m, tr("还原未保存的修改"), ui.Cmd|ui.Shift, ui.KeyZ, a.revertDirty)
 	m.Separator()
 	a.item(m, tr("全选"), ui.Cmd, ui.KeyA, a.lib.selectAll)
 	a.item(m, tr("反选"), ui.Cmd, ui.KeyI, a.invertSelection)
@@ -175,6 +176,7 @@ func (a *app) bindShortcuts(c *ui.Context) {
 		}
 	})
 	bind(ui.Cmd, ui.KeyZ, a.undoLastSave)
+	bind(ui.Cmd|ui.Shift, ui.KeyZ, a.revertDirty)
 	bind(ui.Cmd, ui.KeyA, a.lib.selectAll)
 	bind(ui.Cmd, ui.KeyI, a.invertSelection)
 	bind(ui.Cmd, ui.KeyD, a.clearSelection)

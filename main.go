@@ -7,6 +7,7 @@ import (
 )
 
 func main() {
+	app.TuneRuntime()
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

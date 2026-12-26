@@ -21,9 +21,10 @@ func (a *app) startWatch(dir string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	watcher, err := mygo.WatchFiles(ctx, dir, mygo.FileWatchOptions{
 		Recursive: a.set.Recursive,
+		// 非音频文件不需要进监控快照，1312 首曲库里省掉大量无关条目。
 		Ignore: func(path string, isDir bool) bool {
-			// 跳过隐藏目录，避免 .git 之类拖垮监控。
-			return isDir && strings.HasPrefix(filepath.Base(path), ".")
+			return (isDir && strings.HasPrefix(filepath.Base(path), ".")) ||
+				(!isDir && !scanner.IsSupported(path))
 		},
 	})
 	if err != nil {

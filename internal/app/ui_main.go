@@ -104,6 +104,9 @@ func (a *app) toolbar(c *ui.Context) {
 		if toolButton(c, tr("撤销上次保存"), iconUndo, !hasCur) {
 			a.undoLastSave()
 		}
+		if toolButton(c, tr("还原未保存的修改"), iconRevert, !hasCur) {
+			a.revertDirty()
+		}
 		ui.Spacer(c)
 		if a.lib.scanning {
 			ui.Spinner(c)
@@ -185,6 +188,14 @@ func (a *app) table(c *ui.Context) {
 		if e.Error != "" {
 			txt.TextColor(t.Danger)
 		}
+		if cellEdited(e, name) && !rowChosen(s, row, vis[row], &a.lib.marked) {
+			if tint := dirtyTint(t); tint != ui.Transparent {
+				// 文本盒只围着文字，底色要外扩到整个单元格；单元格的裁剪会切掉多出的部分。
+				txt.Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(ui.Rect{X: r.X - 64, Y: r.Y - 64, W: r.W + 128, H: r.H + 128}, tint, 0)
+				})
+			}
+		}
 	}).Grow(1)
 	// 双击一行就为它打开在线匹配窗口。
 	if table.Submitted() {
@@ -195,6 +206,14 @@ func (a *app) table(c *ui.Context) {
 	if table.Changed() {
 		a.applyTableLayout(s.Columns)
 	}
+}
+
+// rowChosen 判断第 row 行是否处于选中状态（当前行或已勾选）。
+func rowChosen(s *ui.ListState, row, idx int, marked *ui.Selection[int]) bool {
+	if s.Selected != nil && *s.Selected == row {
+		return true
+	}
+	return marked != nil && marked.Has(idx)
 }
 
 // columnHeaderMenu 在表头右键时列出全部列，勾选切换显隐；至少保留一列可见。
@@ -352,9 +371,6 @@ func (a *app) cellText(name string, e *tag.FileEntry) string {
 		text := e.Filename
 		if text == "" {
 			text = filepath.Base(e.Path)
-		}
-		if e.Dirty {
-			text = "• " + text
 		}
 		if e.Error != "" {
 			text += tr("（读取失败）")
