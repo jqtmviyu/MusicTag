@@ -76,8 +76,12 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: 生成校验文件
-        run: (cd dist && sha256sum * > SHA256SUMS)
+      # 各平台产物保留了构建目录层级，发布前先摊平到同一目录再算校验和。
+      - name: 汇总产物并生成校验文件
+        run: |
+          mkdir -p out
+          find dist -type f -exec mv -t out {} +
+          (cd out && sha256sum * > SHA256SUMS)
 
       - name: 创建 Release 并上传附件
         run: |
@@ -85,4 +89,4 @@ jobs:
             gh release create "$RELEASE_TAG" --verify-tag \
               --title "Music Tag $RELEASE_TAG" --generate-notes
           fi
-          gh release upload "$RELEASE_TAG" dist/* --clobber
+          gh release upload "$RELEASE_TAG" out/* --clobber
